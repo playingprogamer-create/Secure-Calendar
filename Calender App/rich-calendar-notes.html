@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Secure Notes App</title>
+
+<style>
+body { font-family: Arial, sans-serif; margin:0; background:#f4f4f4; }
+.hidden { display:none; }
+section { padding:20px; }
+input, button { padding:8px; margin:4px 0; }
+#notes { width:100%; height:200px; border:1px solid #aaa; background:white; }
+#meme { position:fixed; top:10px; right:10px; width:220px; opacity:0.9; }
+#settingsPanel { background:#ddd; padding:10px; margin-top:10px; }
+#dangerZone { border:2px solid red; padding:10px; margin-top:10px; }
+.userList { margin-top:10px; }
+</style>
+</head>
+
+<body>
+
+<!-- ADMIN-ONLY CLEAR APP DATA -->
+<div id="clearAppDataContainer" class="hidden">
+  <button onclick="clearAppData()">Clear App Data</button>
+</div>
+
+<img src="meme.jpg" id="meme">
+
+<!-- LOGIN -->
+<section id="loginSection">
+  <h2>Login</h2>
+  <input id="emailInput" placeholder="Email"><br>
+  <input id="passwordInput" type="password" placeholder="Password"><br>
+  <button onclick="login()">Login</button>
+  <div id="loginStatus"></div>
+</section>
+
+<!-- APP -->
+<section id="app" class="hidden">
+  <h2>Notes</h2>
+
+  <input type="date" id="datePicker"><br><br>
+  <div contenteditable="true" id="notes"></div>
+
+  <button onclick="logout()">Logout</button>
+
+  <div id="settingsPanel">
+    <h3>Settings</h3>
+
+    <label id="autoLogoutRow">
+      <input type="checkbox" id="autoLogoutToggle">
+      Enable Auto Logout (Global – Admin Only)
+    </label>
+
+    <div id="dangerZone" class="hidden">
+      <h3 style="color:red;">⚠ Danger Zone (Admin)</h3>
+
+      <div class="userList" id="userList"></div>
+
+      <button onclick="resetAllData()" style="background:red;color:white;">
+        Reset ALL App Data
+      </button>
+    </div>
+  </div>
+</section>
+
+<script>
+/* ================= CONFIG ================= */
+const ADMIN_EMAIL = "Playingprogamer@gmail.com";
+const ADMIN_PASSWORD = "Bruh2020";
+const MAX_ATTEMPTS = 10;
+const LOCK_TIME = 5*60*1000;
+const INACTIVITY_LIMIT = 15*60*1000;
+let inactivityTimer;
+
+/* ================= DEFAULTS ================= */
+if (!localStorage.getItem("usersDB")) {
+  localStorage.setItem("usersDB", JSON.stringify({}));
+}
+
+if (!localStorage.getItem("globalAutoLogout")) {
+  localStorage.setItem("globalAutoLogout","true");
+}
+
+/* ================= HELPERS ================= */
+function isAdmin() {
+  return localStorage.getItem("currentUser") === ADMIN_EMAIL;
+}
+
+/* ================= LOGIN ================= */
+function login() {
+  const email = emailInput.value.trim();
+  const pass = passwordInput.value;
+
+  const users = JSON.parse(localStorage.getItem("usersDB"));
+  const now = Date.now();
+
+  let lock = Number(localStorage.getItem("lockUntil")) || 0;
+  let attempts = Number(localStorage.getItem("attempts")) || 0;
+
+  if (now < lock) {
+    loginStatus.textContent =
+      "Locked. Try again in " +
+      Math.ceil((lock - now)/1000) + "s";
+    return;
+  }
+
+  if (!users[email]) {
+    users[email] = { password: pass };
+    localStorage.setItem("usersDB", JSON.stringify(users));
+  }
+
+  if (users[email].password === pass) {
+    localStorage.setItem("currentUser", email);
+    localStorage.removeItem("attempts");
+    localStorage.removeItem("lockUntil");
+    showApp();
+  } else {
+    attempts++;
+    localStorage.setItem("attempts", attempts);
+    if (attempts >= MAX_ATTEMPTS) {
+      localStorage.setItem("lockUntil", now + LOCK_TIME);
+      loginStatus.textContent = "Account locked for 5 minutes.";
+    } else {
+      loginStatus.textContent = `Wrong password (${attempts}/${MAX_ATTEMPTS})`;
+    }
+  }
+}
+
+/* ================= APP ================= */
+function showApp() {
+  loginSection.classList.add("hidden");
+  app.classList.remove("hidden");
+  loadNotes();
+  setupAutoLogout();
+  resetInactivityTimer();
+
+  // Show admin panels if admin
+  if (isAdmin()) {
+    dangerZone.classList.remove("hidden");
+    document.getElementById("clearAppDataContainer").style.display = "block";
+    renderUserList();
+  } else {
+    document.getElementById("clearAppDataContainer").style.display = "none";
+  }
+}
+
+function logout() {
+  clearTimeout(inactivityTimer);
+  localStorage.removeItem("currentUser");
+  location.reload();
+}
+
+/* ================= NOTES ================= */
+datePicker.valueAsDate = new Date();
+
+function loadNotes() {
+  const key = "notes-"+datePicker.value;
+  notes.innerHTML = localStorage.getItem(key) || "";
+}
+
+datePicker.onchange = loadNotes;
+
+notes.oninput = () => {
+  const key = "notes-"+datePicker.value;
+  localStorage.setItem(key, notes.innerHTML);
+};
+
+/* ================= AUTO LOGOUT ================= */
+function resetInactivityTimer() {
+  if (localStorage.getItem("globalAutoLogout")!=="true") return;
+
+  clearTimeout(inactivityTimer);
+  inactivityTimer = setTimeout(()=>{
+    alert("Logged out due to inactivity.");
+    logout();
+  }, INACTIVITY_LIMIT);
+}
+
+["mousemove","keydown","click","touchstart"].forEach(e =>
+  document.addEventListener(e, resetInactivityTimer)
+);
+
+function setupAutoLogout() {
+  const enabled = localStorage.getItem("globalAutoLogout")==="true";
+  autoLogoutToggle.checked = enabled;
+
+  if (!isAdmin()) {
+    autoLogoutRow.style.display="none";
+    return;
+  }
+
+  autoLogoutToggle.onchange = ()=>{
+    localStorage.setItem(
+      "globalAutoLogout",
+      autoLogoutToggle.checked?"true":"false"
+    );
+  };
+}
+
+/* ================= ADMIN USER LIST ================= */
+function renderUserList() {
+  const db = JSON.parse(localStorage.getItem("usersDB"));
+  const listDiv = document.getElementById("userList");
+  listDiv.innerHTML = "<strong>Registered Users:</strong><br>";
+  for (let email in db) {
+    const div = document.createElement("div");
+    div.textContent = "• " + email;
+    listDiv.appendChild(div);
+  }
+}
+
+/* ================= ADMIN CLEAR APP DATA ================= */
+function clearAppData() {
+  if (!isAdmin()) {
+    alert("Only admin can clear app data!");
+    return;
+  }
+  if (confirm("Are you sure you want to clear ALL app data?")) {
+    localStorage.clear();
+    location.reload();
+  }
+}
+
+/* ================= DANGER ================= */
+function resetAllData() {
+  if (confirm("DELETE EVERYTHING?")) {
+    localStorage.clear();
+    location.reload();
+  }
+}
+</script>
+
+</body>
+</html>
